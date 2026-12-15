@@ -9,7 +9,7 @@ Shopify calls go through our fixed-IP proxy, so apps with an IP allowlist keep w
 ## Install
 
 ```
-npm install git+ssh://git@github.com/devx-shopify/shopify-token-client.git#v0.1.0
+npm install devx-shopify/shopify-token-client#v0.1.0
 ```
 
 This repository is private. You need access to it (an SSH key on your GitHub account is enough on a laptop; automated builds need a deploy key or token). To upgrade, change the tag at the end to a newer release.
