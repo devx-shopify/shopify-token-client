@@ -1,18 +1,16 @@
 # shopify-token-client
 
-**For internal use only.** This library is part of the DevX Shopify token system. Shopify admin tokens now expire after about an hour. This client gets a fresh token from our Token API using your project key, and sends Shopify calls through our fixed-IP proxy, so apps with an IP allowlist keep working. Create your project key on the DevX token website, then follow "Use" below.
+Client for the DevX Shopify token system. Shopify admin tokens expire after about an hour. This library asks our Token API for the current token, keeps it in memory, and calls Shopify for you. Calls go through our fixed-IP proxy, so apps with an IP allowlist keep working. You never refresh tokens or edit `.env` when a token changes.
 
-Shopify access tokens expire after about an hour. This library asks our Token API for the current token, keeps it in memory, and calls Shopify for you. You never refresh tokens or edit `.env` when a token changes.
-
-Shopify calls go through our fixed-IP proxy, so apps with an IP allowlist keep working.
+**It needs a project key.** The library only works with the DevX token system: create a project key for your app on the DevX token website, then follow "Use" below. Without a key it can't fetch anything.
 
 ## Install
 
 ```
-npm install devx-shopify/shopify-token-client#v0.1.0
+npm install devx-shopify/shopify-token-client
 ```
 
-This repository is private. You need access to it (an SSH key on your GitHub account is enough on a laptop; automated builds need a deploy key or token). To upgrade, change the tag at the end to a newer release.
+This installs the latest version from the `main` branch. To pin a release, add its git tag, for example `#v0.1.0`.
 
 Needs Node 18 or newer.
 
