@@ -7,10 +7,8 @@ Client for the DevX Shopify token system. Shopify admin tokens expire after abou
 ## Install
 
 ```
-npm install devx-shopify/shopify-token-client
+npm install shopify-token-client
 ```
-
-This installs the latest version from the `main` branch. To pin a release, add its git tag, for example `#v0.1.0`.
 
 Needs Node 18 or newer.
 
