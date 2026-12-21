@@ -1,6 +1,6 @@
 # shopify-token-client
 
-Client for the DevX Shopify token system. Shopify admin tokens expire after about an hour. This library asks our Token API for the current token, keeps it in memory, and calls Shopify for you. Calls go through our fixed-IP proxy, so apps with an IP allowlist keep working. You never refresh tokens or edit `.env` when a token changes.
+Client for the DevX Shopify token system. Shopify admin tokens expire (after about an hour for OAuth apps, after 24 hours for apps made in the client's own organisation). This library asks our Token API for the current token, keeps it in memory, and calls Shopify for you. Calls go through our fixed-IP proxy, so apps with an IP allowlist keep working. You never refresh tokens or edit `.env` when a token changes.
 
 **It needs a project key.** The library only works with the DevX token system: create a project key for your app on the DevX token website, then follow "Use" below. Without a key it can't fetch anything.
 
@@ -82,14 +82,15 @@ const res = await shopify.request('/admin/api/2026-10/products.json');
 
 ## Behaviour
 
-- The token is fetched on first use and refetched when under 25 minutes remain.
-- If Shopify answers 401, the token is refetched and the call is retried once (only for bodies that can be replayed: string, Buffer, URLSearchParams, or none). A second 401 throws `ShopifyAuthError`.
+- The token is fetched on first use and refetched when under 10 minutes remain. The backend has renewed it by then.
+- If Shopify answers 401, the library asks the Token API to renew the token now (`force=1`, at most once a minute per app on the backend) and retries the call once (only for bodies that can be replayed: string, Buffer, URLSearchParams, or none). A second 401 throws `ShopifyAuthError`.
+- If Shopify answers 403 (usually a missing scope), the library asks the Token API for the current token once (at most every 30 seconds). If it changed, for example after the client added the scope and the token was renewed, the call is retried with it; otherwise the 403 comes back unchanged.
 - Calls to other hosts (for example signed bulk-operation or upload URLs) go direct and never get the token.
 - Nothing is written to disk or logs. Errors never contain the key or a token.
 
 ## Errors
 
-- `ReconnectRequiredError`: the app owner must click Reconnect on the website.
+- `ReconnectRequiredError`: the app needs attention on the website. Its message says why: Reconnect for OAuth apps; for apps in the client's organisation, the reason Shopify gave (secret changed, app deleted or uninstalled) and whether to use Update secret or Remove.
 - `TokenApiError`: other Token API failures; has `.status` and `.code`.
 - `ShopifyAuthError`: Shopify rejected a freshly fetched token.
 

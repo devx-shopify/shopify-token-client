@@ -85,15 +85,15 @@ test('initial fetch sends shop, app and key header, direct (no dispatcher)', asy
 test('cache is reused while plenty of time remains', async () => {
   const w = setup();
   await w.client.getToken();
-  w.advance(1000); // 2600s left, > 1500
+  w.advance(2900); // 700s left, > 600
   await w.client.getToken();
   assert.equal(w.tokenCalls().length, 1);
 });
 
-test('refetch when inside the 25-minute window', async () => {
+test('refetch when inside the 10-minute window', async () => {
   const w = setup();
   await w.client.getToken();
-  w.advance(2200); // 1400s left
+  w.advance(3100); // 500s left
   const t = await w.client.getToken();
   assert.equal(w.tokenCalls().length, 2);
   assert.equal(t.access_token, 'shpat_tok2');
@@ -113,7 +113,7 @@ test('null expires_at never refetches for time', async () => {
 
 test('anti-hammer: token already in window is not refetched for 30s unless forced', async () => {
   const w = setup({
-    tokenResponses: [json(200, { access_token: 'shpat_short', expires_at: T0 + 600, token_type: 'expiring' })],
+    tokenResponses: [json(200, { access_token: 'shpat_short', expires_at: T0 + 300, token_type: 'expiring' })],
   });
   await w.client.getToken();
   w.advance(10);
@@ -128,7 +128,7 @@ test('anti-hammer: token already in window is not refetched for 30s unless force
 
 test('anti-hammer: refetches again after 30s', async () => {
   const w = setup({
-    tokenResponses: [json(200, { access_token: 'shpat_short', expires_at: T0 + 600, token_type: 'expiring' })],
+    tokenResponses: [json(200, { access_token: 'shpat_short', expires_at: T0 + 300, token_type: 'expiring' })],
   });
   await w.client.getToken();
   w.advance(31);
@@ -197,12 +197,71 @@ test('replayable bodies (string, Buffer, URLSearchParams) are retried', async ()
   }
 });
 
-test('409 maps to ReconnectRequiredError', async () => {
-  const w = setup({ tokenResponses: [json(409, { error: 'reauth_required', message: 'x' })] });
+test('409 maps to ReconnectRequiredError with the Token API message', async () => {
+  const msg = 'Shopify rejected the client ID or secret. Check both values. Use Update secret if the client changed it, or Remove if the app was deleted.';
+  const w = setup({ tokenResponses: [json(409, { error: 'reauth_required', message: msg })] });
+  await assert.rejects(
+    () => w.client.getToken(),
+    (e) => e instanceof ReconnectRequiredError && e.message === msg && e.status === 409
+  );
+});
+
+test('409 without a message falls back to the Reconnect text', async () => {
+  const w = setup({ tokenResponses: [json(409, { error: 'reauth_required' })] });
   await assert.rejects(
     () => w.client.getToken(),
     (e) => e instanceof ReconnectRequiredError && /Reconnect/.test(e.message)
   );
+});
+
+test('the retry after a 401 asks the Token API to renew (force=1); normal fetches do not', async () => {
+  const w = setup({ shopifyResponses: [json(401, {}), json(200, {})] });
+  await w.client.request('/x');
+  const [first, second] = w.tokenCalls().map((c) => new URL(c.url));
+  assert.equal(first.searchParams.get('force'), null);
+  assert.equal(second.searchParams.get('force'), '1');
+});
+
+test('403 after new scopes: refetches once and retries when the token changed', async () => {
+  const w = setup({ shopifyResponses: [json(403, { errors: 'access denied' }), json(200, { data: { orders: [] } })] });
+  const res = await w.client.request('/admin/api/2026-10/orders.json');
+  assert.equal(res.status, 200);
+  const s = w.shopifyCalls();
+  assert.equal(s.length, 2);
+  assert.equal(s[0].init.headers['x-shopify-access-token'], 'shpat_tok1');
+  assert.equal(s[1].init.headers['x-shopify-access-token'], 'shpat_tok2');
+  assert.equal(new URL(w.tokenCalls()[1].url).searchParams.get('force'), null, 'a 403 does not force a renewal');
+});
+
+test('403 with the same token comes back unchanged, and is not refetched again for 30s', async () => {
+  const same = () => json(200, { access_token: 'shpat_same', expires_at: T0 + 3600, token_type: 'expiring' });
+  const w = setup({
+    tokenResponses: [same, same, same],
+    shopifyResponses: [json(403, { errors: 'a' }), json(403, { errors: 'b' }), json(403, { errors: 'c' })],
+  });
+  const r1 = await w.client.request('/x');
+  assert.equal(r1.status, 403);
+  assert.deepEqual(await r1.json(), { errors: 'a' });
+  assert.equal(w.tokenCalls().length, 2);
+  await w.client.request('/x');
+  assert.equal(w.tokenCalls().length, 2, 'guarded for 30s');
+  w.advance(31);
+  await w.client.request('/x');
+  assert.equal(w.tokenCalls().length, 3);
+  assert.equal(w.shopifyCalls().length, 3, 'never retried with the same token');
+});
+
+test('403 with a non-replayable body is not retried', async () => {
+  const w = setup({ shopifyResponses: [json(403, {})] });
+  const body = new ReadableStream({
+    start(c) {
+      c.enqueue(new Uint8Array([1]));
+      c.close();
+    },
+  });
+  const res = await w.client.request('/x', { method: 'POST', body, duplex: 'half' });
+  assert.equal(res.status, 403);
+  assert.equal(w.tokenCalls().length, 1);
 });
 
 test('other Token API errors map to TokenApiError with status and code', async () => {

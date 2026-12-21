@@ -1,6 +1,6 @@
 {
   "name": "shopify-token-client",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Internal DevX client for Shopify expiring tokens: fresh Admin API tokens plus fixed-IP proxy calls.",
   "main": "src/index.js",
   "license": "UNLICENSED",

@@ -2,12 +2,15 @@
 
 const { fetch: undiciFetch, ProxyAgent } = require('undici');
 
-const REFRESH_WINDOW_SECONDS = 1500; // refetch when < 25 minutes remain
+// Refetch when < 10 minutes remain. The backend renews 1-hour tokens with 30 minutes left and
+// 24-hour client-app tokens in their last 15 minutes, so the new token is already there when we ask.
+const REFRESH_WINDOW_SECONDS = 600;
 const ANTI_HAMMER_MS = 30000;
 const TOKEN_API_TIMEOUT_MS = 15000;
 
 class ReconnectRequiredError extends Error {
   constructor(message) {
+    // The Token API says why (e.g. a client app whose secret changed); this is the fallback.
     super(message || 'Reconnect required: ask the app owner to click Reconnect on the website, then try again.');
     this.name = 'ReconnectRequiredError';
     this.status = 409;
@@ -106,6 +109,7 @@ function createClient(options = {}) {
   let guardUntil = 0; // ms; no non-forced refetch before this time
   let inflight = null;
   let agent = null;
+  let forbiddenGuardUntil = 0; // ms; a 403 refetches the token at most once per ANTI_HAMMER_MS
 
   function getAgent() {
     if (!agent) agent = proxyAgentFactory(proxyUrl, projectKey);
@@ -117,10 +121,13 @@ function createClient(options = {}) {
     return entry.expires_at - now() / 1000 < REFRESH_WINDOW_SECONDS;
   }
 
-  async function fetchFromTokenApi() {
+  async function fetchFromTokenApi({ renew = false } = {}) {
     const url = new URL(tokenApiUrl);
     url.searchParams.set('shop', shop);
     url.searchParams.set('app', app);
+    // After a 401 the backend renews right away (at most once a minute per app), so a token that
+    // Shopify revoked is replaced, or the app is reported as needing attention, on this call.
+    if (renew) url.searchParams.set('force', '1');
     let res;
     try {
       res = await fetchImpl(url.toString(), {
@@ -137,7 +144,10 @@ function createClient(options = {}) {
     } catch {
       body = null;
     }
-    if (res.status === 409) throw new ReconnectRequiredError();
+    if (res.status === 409) {
+      const message = body && typeof body.message === 'string' && body.message ? body.message.slice(0, 500) : undefined;
+      throw new ReconnectRequiredError(message);
+    }
     if (res.status !== 200) {
       const code = body && typeof body.error === 'string' ? body.error.slice(0, 100) : undefined;
       throw new TokenApiError(`Token API request failed with status ${res.status}${code ? ` (${code})` : ''}`, {
@@ -152,9 +162,9 @@ function createClient(options = {}) {
     return { access_token: body.access_token, expires_at };
   }
 
-  function startFetch() {
+  function startFetch(opts) {
     if (inflight) return inflight;
-    inflight = fetchFromTokenApi()
+    inflight = fetchFromTokenApi(opts)
       .then((entry) => {
         cached = entry;
         guardUntil = inWindow(entry) ? now() + ANTI_HAMMER_MS : 0;
@@ -166,13 +176,21 @@ function createClient(options = {}) {
     return inflight;
   }
 
-  async function getToken({ force = false } = {}) {
+  async function getToken({ force = false, renew = false } = {}) {
     if (!force) {
       if (cached && !inWindow(cached)) return { ...cached };
       if (cached && now() < guardUntil) return { ...cached };
     }
-    const entry = await startFetch();
+    const entry = await startFetch({ renew });
     return { ...entry };
+  }
+
+  async function discard(res) {
+    try {
+      if (res.body && typeof res.body.cancel === 'function') await res.body.cancel();
+    } catch {
+      /* ignore */
+    }
   }
 
   async function request(pathOrUrl, init = {}) {
@@ -203,17 +221,30 @@ function createClient(options = {}) {
 
     const { access_token } = await getToken();
     const res = await send(access_token);
+
+    // 403: often a missing scope. If the client has since added it (and the token was renewed),
+    // the Token API now has a token with the new scope. Ask once per 30 s and retry only if it changed.
+    if (res.status === 403 && replayable && now() >= forbiddenGuardUntil) {
+      forbiddenGuardUntil = now() + ANTI_HAMMER_MS;
+      let latest;
+      try {
+        latest = await getToken({ force: true });
+      } catch (err) {
+        if (err instanceof TokenApiError) return res;
+        throw err;
+      }
+      if (latest.access_token === access_token) return res;
+      await discard(res);
+      return send(latest.access_token);
+    }
+
     if (res.status !== 401) return res;
     if (!replayable) return res;
 
-    try {
-      if (res.body && typeof res.body.cancel === 'function') await res.body.cancel();
-    } catch {
-      /* ignore */
-    }
+    await discard(res);
     cached = null;
     guardUntil = 0;
-    const fresh = await getToken({ force: true });
+    const fresh = await getToken({ force: true, renew: true });
     const retry = await send(fresh.access_token);
     if (retry.status === 401) throw new ShopifyAuthError();
     return retry;
