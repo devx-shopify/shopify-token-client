@@ -10,7 +10,7 @@ Client for the DevX Shopify token system. Shopify admin tokens expire (after abo
 npm install shopify-token-client
 ```
 
-Needs Node 18 or newer.
+Needs Node 22.19 or newer (its HTTP dependency, undici 8, requires it). It does not run on edge runtimes, Cloudflare Workers or Oxygen; call the Admin API proxy over HTTP there instead. TypeScript types are included (from 0.2.1).
 
 ## Use
 
@@ -90,7 +90,7 @@ const res = await shopify.request('/admin/api/2026-10/products.json');
 
 ## Errors
 
-- `ReconnectRequiredError`: the app needs attention on the website. Its message says why: Reconnect for OAuth apps; for apps in the client's organisation, the reason Shopify gave (secret changed, app deleted or uninstalled) and whether to use Update secret or Remove.
+- `ReconnectRequiredError`: the app needs attention on the website. Its message says why: Reconnect for OAuth apps; for apps in the client's organisation, the reason Shopify gave (secret changed, app deleted or uninstalled) and whether to use Update secret or have an admin remove the row.
 - `TokenApiError`: other Token API failures; has `.status` and `.code`.
 - `ShopifyAuthError`: Shopify rejected a freshly fetched token.
 
